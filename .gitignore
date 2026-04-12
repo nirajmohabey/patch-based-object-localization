@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+*.pt
+data/checkpoints/
+data/generated/
+.ipynb_checkpoints/

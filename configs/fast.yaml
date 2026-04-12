@@ -1,0 +1,49 @@
+# Small config for CI / smoke tests (overrides default scale)
+project:
+  name: patch_localization
+  seed: 0
+
+dataset:
+  image_size: 96
+  num_classes: 3
+  min_objects: 1
+  max_objects: 2
+  train_samples: 80
+  val_samples: 20
+  test_samples: 20
+  noise_std: 0.04
+  background_level: 0.92
+
+model:
+  window_size: 28
+  cnn:
+    channels: [8, 16, 32]
+    hidden: 64
+    dropout: 0.1
+  train:
+    epochs: 2
+    batch_size: 32
+    lr: 0.001
+    weight_decay: 0.0001
+    num_workers: 0
+    device: cpu
+
+detection:
+  stride: 4
+  score_threshold: 0.45
+  baseline_score_threshold: 0.22
+  nms_iou_threshold: 0.35
+  top_k_per_class: 16
+  max_total_detections: 32
+
+evaluation:
+  iou_match_threshold: 0.5
+
+experiments:
+  results_dir: data/results
+  threshold_sweep: [0.35, 0.55]
+  stride_sweep: [4, 8]
+
+paths:
+  checkpoint: data/checkpoints/cnn_patch_fast.pt
+  metrics_json: data/results/metrics_fast.json

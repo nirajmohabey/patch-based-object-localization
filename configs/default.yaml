@@ -1,0 +1,51 @@
+# Patch-Based Object Localization — default configuration
+# All paths relative to repository root unless absolute.
+
+project:
+  name: patch_localization
+  seed: 42
+
+dataset:
+  image_size: 128
+  num_classes: 3  # foreground shape classes (templates differ per class)
+  min_objects: 1
+  max_objects: 3
+  train_samples: 1500
+  val_samples: 300
+  test_samples: 300
+  noise_std: 0.04
+  background_level: 0.92
+
+model:
+  window_size: 32
+  cnn:
+    channels: [16, 32, 64]
+    hidden: 128
+    dropout: 0.15
+  train:
+    epochs: 12
+    batch_size: 128
+    lr: 0.001
+    weight_decay: 0.0001
+    num_workers: 0
+    device: auto  # auto | cpu | cuda
+
+detection:
+  stride: 4
+  score_threshold: 0.55
+  # Softer gate for template baselines (their softmax scores are often flatter than CNN probs)
+  baseline_score_threshold: 0.28
+  nms_iou_threshold: 0.35
+  top_k_per_class: 32
+  max_total_detections: 64
+
+evaluation:
+  iou_match_threshold: 0.5
+
+experiments:
+  results_dir: data/results
+  threshold_sweep: [0.35, 0.45, 0.55, 0.65]
+  stride_sweep: [2, 4, 8]
+
+paths:
+  checkpoint: data/checkpoints/cnn_patch.pt
