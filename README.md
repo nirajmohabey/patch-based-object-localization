@@ -1,6 +1,6 @@
 # Patch-Based Object Localization
 
-Sliding-window **patch localization** on a **synthetic 3-class benchmark** (horizontal bar, vertical bar, square): **CNN vs template baselines**, full **detection metrics** (mAP, P/R/F1), and a **reproducible** train/eval pipeline.
+Compare a sliding-window CNN with template matching on synthetic images of bars and squares. The evaluation reports localization precision, recall, and mean average precision.
 
 ---
 
@@ -134,7 +134,7 @@ python experiments/run_all.py --config configs/fast.yaml
 
 ---
 
-## Limitations (read before resume / interviews)
+## Limitations
 
 - **Synthetic data** — not evidence of natural-image performance  
 - **Fixed square window** — no pyramid, no box regression  
