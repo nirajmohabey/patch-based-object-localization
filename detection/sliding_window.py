@@ -5,7 +5,8 @@ Sliding-window extraction and batched scoring for baselines and CNN.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Literal, Tuple
+from itertools import islice
+from typing import Iterator, List, Literal, Tuple
 
 import numpy as np
 import torch
@@ -41,15 +42,17 @@ def slide_windows(
     image: np.ndarray,
     window_size: int,
     stride: int,
-) -> List[Tuple[int, int, np.ndarray]]:
+) -> Iterator[Tuple[int, int, np.ndarray]]:
     """Yield (x1, y1, patch_hwc) for valid top-left corners."""
     h, w, _ = image.shape
-    out: List[Tuple[int, int, np.ndarray]] = []
+    if not 1 <= window_size <= 128 or stride <= 0:
+        raise ValueError("Invalid window size or stride")
+    if len(range(0, h - window_size + 1, stride)) * len(range(0, w - window_size + 1, stride)) > 100_000:
+        raise ValueError("Too many detection windows. Resize the image or increase the stride.")
     for y in range(0, h - window_size + 1, stride):
         for x in range(0, w - window_size + 1, stride):
             patch = image[y : y + window_size, x : x + window_size, :]
-            out.append((x, y, patch))
-    return out
+            yield x, y, patch
 
 
 def collect_detections_baseline(
@@ -129,22 +132,15 @@ def collect_detections_cnn_batched(
 ) -> List[RawDetection]:
     """Faster sliding window using batched forward passes."""
     model.eval()
-    coords: List[Tuple[int, int]] = []
-    patches: List[np.ndarray] = []
-    for x, y, patch in slide_windows(image, window_size, stride):
-        coords.append((x, y))
-        patches.append(patch)
-
+    if batch_size < 1:
+        raise ValueError("Expected a positive batch size")
+    windows = slide_windows(image, window_size, stride)
     dets: List[RawDetection] = []
-    if not patches:
-        return dets
-
-    for start in range(0, len(patches), batch_size):
-        batch = patches[start : start + batch_size]
+    while batch := list(islice(windows, min(batch_size, 256))):
         xs = torch.stack(
             [
                 torch.from_numpy(np.transpose(p.astype(np.float32), (2, 0, 1)))
-                for p in batch
+                for _, _, p in batch
             ],
             dim=0,
         ).to(device)
@@ -156,7 +152,7 @@ def collect_detections_cnn_batched(
             cid = int(np.argmax(fg))
             conf = float(fg[cid])
             if conf >= score_threshold:
-                x, y = coords[start + i]
+                x, y, _ = batch[i]
                 dets.append(
                     RawDetection(
                         x1=x,

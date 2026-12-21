@@ -223,18 +223,44 @@ def save_checkpoint(
 
 
 def load_model_from_checkpoint(path: Path, device: torch.device) -> PatchCNN:
-    try:
-        ckpt = torch.load(path, map_location=device, weights_only=False)
-    except TypeError:
-        ckpt = torch.load(path, map_location=device)
-    m = PatchCNN(
-        window_size=int(ckpt["window_size"]),
-        num_foreground_classes=int(ckpt["num_foreground_classes"]),
-        channels=tuple(int(x) for x in ckpt["channels"]),
-        hidden=int(ckpt["hidden"]),
-        dropout=float(ckpt["dropout"]),
-    )
-    m.load_state_dict(ckpt["state_dict"])
+    root = Path(__file__).resolve().parents[1] / "data" / "checkpoints"
+    path = path.resolve(strict=True)
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError("Choose a local model from data/checkpoints")
+    max_bytes = 64 * 1024 * 1024
+    if path.stat().st_size > max_bytes:
+        raise ValueError("Checkpoint exceeds 64 MiB")
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    limits = {"window_size": (8, 128), "num_foreground_classes": (1, 256), "hidden": (1, 1024)}
+    if not isinstance(ckpt, dict) or set(ckpt) != {*limits, "channels", "dropout", "state_dict"}:
+        raise ValueError("Unexpected checkpoint fields")
+    for name, (low, high) in limits.items():
+        if type(ckpt[name]) is not int or not low <= ckpt[name] <= high:
+            raise ValueError(f"Invalid {name}")
+    channels = ckpt["channels"]
+    if (not isinstance(channels, (tuple, list)) or len(channels) != 3
+            or any(type(n) is not int or not 1 <= n <= 256 for n in channels)):
+        raise ValueError("Expected three channel sizes between 1 and 256")
+    if type(ckpt["dropout"]) not in (float, int) or not 0 <= ckpt["dropout"] < 1:
+        raise ValueError("Invalid dropout")
+    state = ckpt.pop("state_dict")
+    # Validate the architecture on the meta device before allocating model storage.
+    with torch.device("meta"):
+        expected = PatchCNN(**ckpt).state_dict()
+    if not isinstance(state, dict) or state.keys() != expected.keys():
+        raise ValueError("Unexpected state dictionary")
+    total = 0
+    for name, reference in expected.items():
+        value = state[name]
+        if (type(value) is not torch.Tensor or value.shape != reference.shape
+                or value.dtype != reference.dtype or value.layout != torch.strided
+                or value.device.type != "cpu" or not value.is_contiguous()):
+            raise ValueError(f"Unexpected tensor for {name}")
+        total += value.untyped_storage().nbytes()
+        if total > max_bytes:
+            raise ValueError("Model exceeds 64 MiB")
+    m = PatchCNN(**ckpt)
+    m.load_state_dict(state)
     m.to(device)
     m.eval()
     return m
