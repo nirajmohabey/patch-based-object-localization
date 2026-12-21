@@ -22,9 +22,12 @@ from src.config import load_config, repo_root
 
 
 def _load_image_rgb(path: Path) -> np.ndarray:
-    im = Image.open(path).convert("RGB")
-    arr = np.asarray(im).astype(np.float32) / 255.0
-    return arr
+    with Image.open(path) as source:
+        if max(source.size) > 4096 or source.width * source.height > 4_000_000:
+            raise ValueError("Resize the image to at most 4096 per side and 4 megapixels")
+        pixels = np.asarray(source.convert("RGB"), dtype=np.float32)
+    pixels /= 255.0
+    return pixels
 
 
 def cmd_experiment(_args: argparse.Namespace) -> None:
