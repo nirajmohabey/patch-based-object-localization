@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import islice
-from typing import Iterator, List, Literal, Tuple
+from typing import Callable, Iterator, List, Literal, Tuple
 
 import numpy as np
 import torch
