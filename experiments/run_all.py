@@ -253,9 +253,18 @@ def main(config_path: Path | None = None) -> None:
         )
         results[tag] = m.as_dict()
 
+    # Several sections need the same settings. Score the test images once per setting.
+    cnn_predictions: Dict[tuple, List[List[Detection]]] = {}
+
+    def predict_cnn() -> List[List[Detection]]:
+        key = (cfg["detection"]["stride"], cfg["detection"]["score_threshold"])
+        if key not in cnn_predictions:
+            cnn_predictions[key] = _predict_dataset_cnn(test_ds, model, device, cfg)
+        return cnn_predictions[key]
+
     eval_tag("baseline_ssd", _predict_dataset_baseline(test_ds, templates, cfg, "ssd"))
     eval_tag("baseline_ncc", _predict_dataset_baseline(test_ds, templates, cfg, "ncc"))
-    eval_tag("cnn", _predict_dataset_cnn(test_ds, model, device, cfg))
+    eval_tag("cnn", predict_cnn())
 
     # Threshold sweep (CNN)
     sweep_scores: Dict[str, Any] = {}
@@ -263,7 +272,7 @@ def main(config_path: Path | None = None) -> None:
     for thr in cfg["experiments"]["threshold_sweep"]:
         cfg["detection"] = dict(base_d)
         cfg["detection"]["score_threshold"] = float(thr)
-        preds = _predict_dataset_cnn(test_ds, model, device, cfg)
+        preds = predict_cnn()
         m = evaluate_detections(
             gts,
             preds,
@@ -286,7 +295,7 @@ def main(config_path: Path | None = None) -> None:
     for st in cfg["experiments"]["stride_sweep"]:
         cfg["detection"] = dict(base_d)
         cfg["detection"]["stride"] = int(st)
-        preds = _predict_dataset_cnn(test_ds, model, device, cfg)
+        preds = predict_cnn()
         m = evaluate_detections(
             gts,
             preds,
@@ -303,7 +312,7 @@ def main(config_path: Path | None = None) -> None:
     results["cnn_stride_sweep"] = stride_sweep
 
     # Failure cases: lowest per-image F1 (CNN)
-    preds_cnn = _predict_dataset_cnn(test_ds, model, device, cfg)
+    preds_cnn = predict_cnn()
     failures = []
     for i, s in enumerate(test_ds.samples):
         m1 = evaluate_detections(

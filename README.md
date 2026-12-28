@@ -16,7 +16,7 @@ Compare a sliding-window CNN with template matching on synthetic images of bars 
 
 **CNN AP by class** (0 = horizontal bar, 1 = vertical bar, 2 = square): **0.6516** · **0.7439** · **0.9835**
 
-**Notes:** IoU ≥ 0.5, VOC-style matching; GT boxes are **aligned to the fixed patch window** (centered square) so IoU matches square predictions. Values above are **4 dp**, rounded from [`data/results/metrics.json`](data/results/metrics.json) (seed **42**). Threshold **0.45** reaches **mAP 0.8054**; stride **8** gives **F1 0.2939** vs **0.2411** at stride 4 — see JSON sweeps.
+**Notes:** IoU ≥ 0.5, VOC-style matching; mAP averages the classes that have ground truth; GT boxes are **aligned to the fixed patch window** (centered square) so IoU matches square predictions. Values above are **4 dp**, rounded from [`data/results/metrics.json`](data/results/metrics.json) (seed **42**). Threshold **0.45** reaches **mAP 0.8054**; stride **8** gives **F1 0.2939** vs **0.2411** at stride 4 — see JSON sweeps.
 
 ---
 

@@ -187,7 +187,9 @@ def evaluate_detections(
         ap, pc = _evaluate_class_voc(images_gt, images_pred, c, iou_match_threshold)
         ap_per_class[c] = ap
         counts_per_class[c] = pc
-        ap_vals.append(ap)
+        # AP is undefined for a class with no ground truth, so it stays out of the mean.
+        if pc.tp + pc.fn > 0:
+            ap_vals.append(ap)
         sum_tp += pc.tp
         sum_fp += pc.fp
         sum_fn += pc.fn
