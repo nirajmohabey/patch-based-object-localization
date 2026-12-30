@@ -6,13 +6,19 @@ Compare a sliding-window CNN with template matching on synthetic images of bars 
 
 ## Model comparison (test set, default config)
 
-| Method | Precision | Recall | F1 | **mAP** |
+| Method | Precision | Recall | F1 | mAP |
 |--------|-----------|--------|-----|---------|
-| SSD (mean template) | 0.0406 | 0.9353 | 0.0779 | 0.5717 |
-| NCC (mean template) | 0.0296 | 0.9693 | 0.0575 | 0.6428 |
-| **CNN patch classifier** | **0.1372** | **0.9932** | **0.2411** | **0.7930** |
+| SSD (mean template) | 0.7713 | 0.6320 | 0.6948 | 0.5811 |
+| **NCC (mean template)** | 0.8632 | 0.8279 | 0.8452 | 0.8037 |
+| CNN patch classifier | 0.1372 | 0.9932 | 0.2411 | 0.7930 |
 
-**Best model:** **CNN patch classifier** (highest mAP; best overall tradeoff among the three at default thresholds).
+**Best method:** NCC template matching. It matches the CNN on mAP and makes far fewer false detections. The CNN finds almost every object but about 6 in 7 of its boxes are wrong. No cutoff in the CNN sweep reaches an F1 above 0.25.
+
+This benchmark favors template matching: every object has the same three shapes and a plain background. It does not show how either method handles real photos.
+
+**Cutoffs:** SSD uses 0.45 and NCC uses 0.75, each with the best F1 on the validation images. The CNN uses the fixed 0.55. An earlier version scored templates with a softmax over the three classes. That gave empty background a score near 0.35 and made both baselines look much worse.
+
+**CNN results** come from the original training run and were not repeated.
 
 **CNN AP by class** (0 = horizontal bar, 1 = vertical bar, 2 = square): **0.6516** · **0.7439** · **0.9835**
 
@@ -117,6 +123,12 @@ python experiments/run_all.py
 python experiments/render_examples.py
 ```
 
+Score the template baselines again without training the CNN:
+
+```bash
+python experiments/run_all.py --baselines-only
+```
+
 ```bash
 python -m pytest tests -v
 ```
@@ -140,7 +152,7 @@ python experiments/run_all.py --config configs/fast.yaml
 - **Fixed square window** — no pyramid, no box regression  
 - **Not YOLO / Faster R-CNN** — no anchor grid or two-stage detector; this is **patch classification + sliding window**  
 - **Cost** — window count scales with resolution and inverse stride  
-- **Operating point** — defaults skew **high recall**; use **mAP** and sweeps to compare methods  
+- **Operating point** — the CNN default skews to **high recall**; its cutoff is not tuned on validation images  
 
 ---
 

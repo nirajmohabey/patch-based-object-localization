@@ -57,7 +57,9 @@ def _print_metrics_summary(results: Dict[str, Any]) -> None:
             f"{r['mAP']:>10.4f}"
         )
     lines.append("-" * 64)
-    lines.append("Best model: CNN patch classifier (highest mAP). Full JSON below / on disk.")
+    for name, metric in (("mAP", "mAP"), ("F1", "f1")):
+        label, key = max(rows, key=lambda row: results[row[1]][metric])
+        lines.append(f"Best {name}: {label} ({results[key][metric]:.4f})")
     lines.append("")
     print("\n".join(lines))
 
@@ -71,6 +73,11 @@ def _parse_args():
         type=str,
         default=None,
         help="Path to YAML config (default: configs/default.yaml)",
+    )
+    p.add_argument(
+        "--baselines-only",
+        action="store_true",
+        help="Score the template baselines again and keep the saved CNN results",
     )
     return p.parse_args()
 
@@ -111,10 +118,10 @@ def _predict_dataset_baseline(
     templates: BaselineTemplates,
     cfg: Dict[str, Any],
     mode: str,
+    thr: float,
 ) -> List[List[Detection]]:
     m = cfg["model"]
     d = cfg["detection"]
-    thr = float(d.get("baseline_score_threshold", d["score_threshold"]))
     out: List[List[Detection]] = []
     fn = run_detector_baseline_ssd if mode == "ssd" else run_detector_baseline_ncc
     for s in ds.samples:
@@ -140,7 +147,12 @@ def _image_sizes(ds: SyntheticLocalizationDataset) -> List[tuple]:
     return [(s.image.shape[0], s.image.shape[1]) for s in ds.samples]
 
 
-def main(config_path: Path | None = None) -> None:
+def _at_threshold(preds: List[List[Detection]], thr: float) -> List[List[Detection]]:
+    """Drop weak boxes. NMS lets only stronger boxes remove others, so this equals a new run."""
+    return [[d for d in image if d.score >= thr] for image in preds]
+
+
+def main(config_path: Path | None = None, baselines_only: bool = False) -> None:
     path = Path(config_path) if config_path is not None else ROOT / "configs" / "default.yaml"
     cfg = load_config(path)
     seed = int(cfg["project"]["seed"])
@@ -195,6 +207,44 @@ def main(config_path: Path | None = None) -> None:
         rng=rng,
     )
 
+    iou_thr = float(cfg["evaluation"]["iou_match_threshold"])
+    gts = _gt_lists(test_ds)
+    img_hw = _image_sizes(test_ds)
+    win_eval = int(cfg["model"]["window_size"])
+
+    metrics_rel = cfg.get("paths", {}).get("metrics_json")
+    out_json = ROOT / metrics_rel if metrics_rel else results_dir / "metrics.json"
+
+    def score(ds: SyntheticLocalizationDataset, preds: List[List[Detection]]):
+        return evaluate_detections(
+            _gt_lists(ds),
+            preds,
+            num_classes,
+            iou_thr,
+            patch_eval_window=win_eval,
+            image_sizes=_image_sizes(ds),
+        )
+
+    grid = sorted(float(v) for v in cfg["detection"]["baseline_threshold_grid"])
+    baselines: Dict[str, Any] = {}
+    for mode in ("ssd", "ncc"):
+        val_preds = _predict_dataset_baseline(val_ds, templates, cfg, mode, grid[0])
+        val_f1 = {thr: score(val_ds, _at_threshold(val_preds, thr)).f1 for thr in grid}
+        thr = max(grid, key=val_f1.__getitem__)
+        test_preds = _predict_dataset_baseline(test_ds, templates, cfg, mode, thr)
+        baselines[f"baseline_{mode}"] = {
+            **score(test_ds, test_preds).as_dict(),
+            "score_threshold": thr,
+            "validation_f1": val_f1[thr],
+        }
+
+    if baselines_only:
+        results = {**json.loads(out_json.read_text(encoding="utf-8")), **baselines}
+        out_json.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        _print_metrics_summary(results)
+        print(f"Updated the baselines in {out_json}")
+        return
+
     device_str = str(cfg["model"]["train"]["device"])
     if device_str == "auto":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -233,25 +283,13 @@ def main(config_path: Path | None = None) -> None:
 
     model = load_model_from_checkpoint(ckpt_path, device)
 
-    iou_thr = float(cfg["evaluation"]["iou_match_threshold"])
-    gts = _gt_lists(test_ds)
-    img_hw = _image_sizes(test_ds)
-    win_eval = int(cfg["model"]["window_size"])
-
     results: Dict[str, Any] = {
         "train_val_loss_tail": [float(x) for x in tr.history[-3:]],
+        **baselines,
     }
 
     def eval_tag(tag: str, preds: List[List[Detection]]) -> None:
-        m = evaluate_detections(
-            gts,
-            preds,
-            num_classes,
-            iou_thr,
-            patch_eval_window=win_eval,
-            image_sizes=img_hw,
-        )
-        results[tag] = m.as_dict()
+        results[tag] = score(test_ds, preds).as_dict()
 
     # Several sections need the same settings. Score the test images once per setting.
     cnn_predictions: Dict[tuple, List[List[Detection]]] = {}
@@ -262,8 +300,6 @@ def main(config_path: Path | None = None) -> None:
             cnn_predictions[key] = _predict_dataset_cnn(test_ds, model, device, cfg)
         return cnn_predictions[key]
 
-    eval_tag("baseline_ssd", _predict_dataset_baseline(test_ds, templates, cfg, "ssd"))
-    eval_tag("baseline_ncc", _predict_dataset_baseline(test_ds, templates, cfg, "ncc"))
     eval_tag("cnn", predict_cnn())
 
     # Threshold sweep (CNN)
@@ -330,8 +366,6 @@ def main(config_path: Path | None = None) -> None:
         for f1, i, ng, np_ in failures[:8]
     ]
 
-    metrics_rel = cfg.get("paths", {}).get("metrics_json")
-    out_json = ROOT / metrics_rel if metrics_rel else results_dir / "metrics.json"
     out_json.parent.mkdir(parents=True, exist_ok=True)
     with out_json.open("w", encoding="utf-8") as f:
         json.dump(results, f, indent=2, default=str)
@@ -351,4 +385,4 @@ def main(config_path: Path | None = None) -> None:
 
 if __name__ == "__main__":
     args = _parse_args()
-    main(Path(args.config) if args.config else None)
+    main(Path(args.config) if args.config else None, baselines_only=args.baselines_only)

@@ -66,7 +66,7 @@ def scene():
     image = np.full((64, 64, 3), 0.5, np.float32)
     image[TARGET.y1:TARGET.y2, TARGET.x1:TARGET.x2] = stripes
     chw = stripes.transpose(2, 0, 1)
-    return image, BaselineTemplates({0: chw.transpose(0, 2, 1).copy(), 1: chw}, WINDOW)
+    return image, BaselineTemplates({0: chw.transpose(0, 2, 1).copy(), 1: chw}, WINDOW, np.full(3, 0.5, np.float32))
 
 
 @pytest.mark.parametrize("detect", [run_detector_baseline_ssd, run_detector_baseline_ncc])
@@ -74,6 +74,38 @@ def test_baselines_find_the_known_object(detect):
     image, templates = scene()
     best = detect(image, templates, score_threshold=0.9, **SETTINGS)[0]
     assert (best.x1, best.y1, best.x2, best.y2, best.class_id) == (24, 32, 40, 48, 1)
+
+
+@pytest.mark.parametrize("detect", [run_detector_baseline_ssd, run_detector_baseline_ncc])
+def test_baselines_reject_empty_background(detect):
+    _, templates = scene()
+    noise = np.random.default_rng(0).normal(0.5, 0.04, (64, 64, 3)).astype(np.float32)
+    assert detect(noise, templates, score_threshold=0.4, **SETTINGS) == []
+
+
+def test_ncc_ignores_color(detect=run_detector_baseline_ncc):
+    image, templates = scene()
+    inverted = 1 - image  # Dark stripes on the same background.
+    inverted[..., 1:] = 0.5  # Two channels show nothing.
+    best = detect(inverted, templates, score_threshold=0.9, **SETTINGS)[0]
+    assert (best.x1, best.y1, best.class_id) == (24, 32, 1)
+
+
+def test_threshold_after_nms_equals_a_new_run():
+    ds = run_all.generate_split("val", 3, 5, 96, 3, 1, 2, 0.04, 0.92)
+    cfg = run_all.load_config(run_all.ROOT / "configs/fast.yaml")
+    templates = BaselineTemplates.from_training_data(list(ds.samples), 28, np.random.default_rng(0))
+    loose = run_all._predict_dataset_baseline(ds, templates, cfg, "ncc", 0.4)
+    assert run_all._at_threshold(loose, 0.7) == run_all._predict_dataset_baseline(ds, templates, cfg, "ncc", 0.7)
+
+
+def test_summary_names_the_real_winner(capsys):
+    row = {"precision": 0.5, "recall": 0.5}
+    results = {"baseline_ssd": {**row, "f1": 0.2, "mAP": 0.9}, "baseline_ncc": {**row, "f1": 0.8, "mAP": 0.3},
+               "cnn": {**row, "f1": 0.1, "mAP": 0.1}}
+    run_all._print_metrics_summary(results)
+    out = capsys.readouterr().out
+    assert "Best mAP: SSD" in out and "Best F1: NCC" in out
 
 
 class PatternModel(torch.nn.Module):

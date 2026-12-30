@@ -25,19 +25,6 @@ class RawDetection:
     class_id: int
 
 
-def _softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
-    x = x - x.max(axis=axis, keepdims=True)
-    e = np.exp(x)
-    return e / (e.sum(axis=axis, keepdims=True) + 1e-12)
-
-
-def scores_to_confidence(class_scores: np.ndarray) -> Tuple[float, int]:
-    """Map vector of per-class scores to (confidence, class_id) via temperature softmax."""
-    p = _softmax(class_scores.astype(np.float32) / 0.15, axis=0)
-    cid = int(np.argmax(p))
-    return float(p[cid]), cid
-
-
 def slide_windows(
     image: np.ndarray,
     window_size: int,
@@ -71,8 +58,10 @@ def collect_detections_baseline(
 
     dets: List[RawDetection] = []
     for x, y, patch in slide_windows(image, window_size, stride):
-        vec, _ = scorer(patch, templates)
-        conf, cid = scores_to_confidence(vec)
+        # The match strength is the confidence. A softmax over the classes would only say
+        # which class fits best, and would give empty background a third of the total.
+        vec, cid = scorer(patch, templates)
+        conf = float(vec.max())
         if conf >= score_threshold:
             dets.append(
                 RawDetection(
