@@ -5,7 +5,7 @@ and normalized cross-correlation (NCC) against class mean templates.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 import numpy as np
@@ -19,6 +19,7 @@ class BaselineTemplates:
 
     templates: Dict[int, np.ndarray]  # class_id -> (3, H, W) float32
     window_size: int
+    background: np.ndarray = field(default_factory=lambda: np.ones(3, dtype=np.float32))  # RGB
 
     @classmethod
     def from_training_data(
@@ -77,40 +78,44 @@ class BaselineTemplates:
             if cid not in templates:
                 templates[cid] = np.zeros((3, window_size, window_size), dtype=np.float32)
 
-        return cls(templates=templates, window_size=window_size)
+        # Objects cover a small part of each image, so the median pixel is background.
+        medians = [np.median(s.image.reshape(-1, 3), axis=0) for s in samples]
+        background = np.median(medians, axis=0).astype(np.float32) if medians else np.ones(3, np.float32)
+        return cls(templates=templates, window_size=window_size, background=background)
 
 
 def _clip(v: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
-def score_patch_ssd(patch_hwc: np.ndarray, tmpl: np.ndarray) -> float:
+def score_patch_ssd(patch_hwc: np.ndarray, tmpl: np.ndarray, background: np.ndarray) -> float:
     """
-    Higher is better: negative SSD (sum of squared differences), averaged per pixel.
-    patch_hwc: (H, W, 3), tmpl: (3, H, W)
+    Share of the patch's difference from the background that the template explains.
+    1 is a perfect match. Empty background scores 0 or less, so a cutoff can reject it.
+    patch_hwc: (H, W, 3), tmpl: (3, H, W), background: (3,)
     """
     p = np.transpose(patch_hwc.astype(np.float32), (2, 0, 1))
-    d = p - tmpl
-    ssd = float(np.sum(d * d) / d.size)
-    return -ssd
+    to_template = float(np.sum((p - tmpl) ** 2))
+    to_background = float(np.sum((p - background.reshape(3, 1, 1)) ** 2))
+    return max(-1.0, 1.0 - to_template / (to_background + 1e-8))
 
 
 def score_patch_ncc(patch_hwc: np.ndarray, tmpl: np.ndarray) -> float:
     """
-    Mean per-channel normalized cross-correlation in [-1, 1], higher is better.
+    Strength of the best channel's normalized cross-correlation, in [0, 1].
+
+    Objects have random colors. An object can be lighter or darker than the template
+    in one channel and match the background in another, so the sign and the weak
+    channels say nothing about its shape.
     """
     p = np.transpose(patch_hwc.astype(np.float32), (2, 0, 1))
     scores = []
     for c in range(3):
-        a = p[c].reshape(-1)
-        b = tmpl[c].reshape(-1)
-        am = a.mean()
-        bm = b.mean()
-        an = a - am
-        bn = b - bm
+        an = (p[c] - p[c].mean()).reshape(-1)
+        bn = (tmpl[c] - tmpl[c].mean()).reshape(-1)
         denom = float(np.linalg.norm(an) * np.linalg.norm(bn) + 1e-8)
-        scores.append(float(np.dot(an, bn) / denom))
-    return float(np.mean(scores))
+        scores.append(abs(float(np.dot(an, bn) / denom)))
+    return max(scores)
 
 
 def score_patch_all_classes_ssd(
@@ -119,7 +124,7 @@ def score_patch_all_classes_ssd(
     """Return per-class scores (higher better) and argmax class."""
     scores = []
     for cid in sorted(templates.templates.keys()):
-        scores.append(score_patch_ssd(patch_hwc, templates.templates[cid]))
+        scores.append(score_patch_ssd(patch_hwc, templates.templates[cid], templates.background))
     arr = np.array(scores, dtype=np.float32)
     best = int(np.argmax(arr)) if arr.size else 0
     cls_ids = sorted(templates.templates.keys())

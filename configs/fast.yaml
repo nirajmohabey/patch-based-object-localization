@@ -31,7 +31,7 @@ model:
 detection:
   stride: 4
   score_threshold: 0.45
-  baseline_score_threshold: 0.22
+  baseline_threshold_grid: [0.4, 0.5, 0.6, 0.7, 0.8]
   nms_iou_threshold: 0.35
   top_k_per_class: 16
   max_total_detections: 32
